@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { buildOptionChain, SYMBOLS } from '@/app/lib/data/nse-fetcher';
+import { SYMBOLS, buildOptionChain } from '@/app/lib/data/nse-fetcher';
+import { fetchLiveOptionChain } from '@/app/lib/data/nse-live';
 
-export const runtime = 'edge';
+// Node runtime — needed for NSE cookie-based session and outbound fetch with
+// proper headers. Edge runtime cannot maintain cookie state cleanly.
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, { params }: { params: { symbol: string } }) {
+export async function GET(
+  req: NextRequest,
+  { params }: { params: { symbol: string } }
+) {
   const symbol = (params.symbol || '').toUpperCase();
   const url = new URL(req.url);
   const days = parseInt(url.searchParams.get('days') || '14', 10);
@@ -16,11 +23,17 @@ export async function GET(req: NextRequest, { params }: { params: { symbol: stri
   }
 
   try {
-    const chain = buildOptionChain(symbol, days);
+    const chain = await fetchLiveOptionChain(symbol, days);
     return NextResponse.json(chain, {
-      headers: { 'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=300' },
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+      },
     });
   } catch (e: any) {
-    return NextResponse.json({ error: e.message ?? 'Internal error' }, { status: 500 });
+    const fallback = buildOptionChain(symbol, days, { source: 'COMPUTED_DEMO' });
+    return NextResponse.json(
+      { ...fallback, _warning: e?.message ?? 'live fetch failed' },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }

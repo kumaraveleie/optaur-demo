@@ -1,16 +1,12 @@
 /**
- * NSE option chain — synthetic snapshot generator.
+ * NSE option chain — synthetic snapshot generator + types.
  *
- * For production: replace with a real NSE proxy (server-side fetch with proper
- * cookies + User-Agent), or paid feed (Kite Connect / Polygon).
- *
- * For the spec demo: we generate a realistic-looking chain using Black-Scholes
- * pricing around a current spot. This is more reliable than scraping (no NSE
- * cookie dance, no rate limits, no terms-of-service worries) and the math is
- * the same as production once you swap the data source.
+ * Live data path lives in nse-live.ts which calls fetchLiveOptionChain().
+ * This file remains the canonical source for OptionChain types and the
+ * Black-Scholes-based fallback chain builder.
  */
 
-import { bsPrice, intrinsicValue } from '../math/black-scholes';
+import { bsPrice } from '../math/black-scholes';
 import { greeks } from '../math/greeks';
 
 export type SymbolMeta = {
@@ -35,31 +31,11 @@ export const SYMBOLS: Record<string, SymbolMeta> = {
 
 export type ChainStrike = {
   strike: number;
-  call: {
-    ltp: number;
-    bid: number;
-    ask: number;
-    volume: number;
-    oi: number;
-    iv: number;
-    delta: number;
-    gamma: number;
-    theta: number;
-    vega: number;
-  };
-  put: {
-    ltp: number;
-    bid: number;
-    ask: number;
-    volume: number;
-    oi: number;
-    iv: number;
-    delta: number;
-    gamma: number;
-    theta: number;
-    vega: number;
-  };
+  call: { ltp: number; bid: number; ask: number; volume: number; oi: number; iv: number; delta: number; gamma: number; theta: number; vega: number; };
+  put:  { ltp: number; bid: number; ask: number; volume: number; oi: number; iv: number; delta: number; gamma: number; theta: number; vega: number; };
 };
+
+export type ChainSource = 'NSE_LIVE' | 'COMPUTED_FROM_LIVE_SPOT' | 'COMPUTED_DEMO';
 
 export type OptionChain = {
   symbol: string;
@@ -69,56 +45,56 @@ export type OptionChain = {
   daysToExpiry: number;
   timestamp: string;
   delayedMinutes: number;
+  source: ChainSource;
   strikes: ChainStrike[];
   totals: { callOI: number; putOI: number; pcr: number };
 };
 
-// Deterministic-ish "random" so re-renders look stable
 function pseudoRand(seed: number): number {
   return ((seed * 9301 + 49297) % 233280) / 233280;
 }
 
-/** Build an option chain for a symbol at a given expiry. */
-export function buildOptionChain(symbolKey: string, daysToExpiry: number = 14): OptionChain {
+export function buildOptionChain(
+  symbolKey: string,
+  daysToExpiry: number = 14,
+  opts: { spotOverride?: number; source?: ChainSource } = {}
+): OptionChain {
   const meta = SYMBOLS[symbolKey.toUpperCase()];
   if (!meta) throw new Error(`Unknown symbol: ${symbolKey}`);
+
+  const spot = opts.spotOverride ?? meta.spot;
+  const source: ChainSource = opts.source ?? 'COMPUTED_DEMO';
 
   const T = Math.max(0.001, daysToExpiry / 365);
   const r = 0.07;
   const sigma = meta.iv;
 
-  // Generate strikes ±10% around spot
   const strikes: number[] = [];
-  const lower = Math.floor((meta.spot * 0.92) / meta.strikeStep) * meta.strikeStep;
-  const upper = Math.ceil((meta.spot * 1.08) / meta.strikeStep) * meta.strikeStep;
+  const lower = Math.floor((spot * 0.92) / meta.strikeStep) * meta.strikeStep;
+  const upper = Math.ceil((spot * 1.08) / meta.strikeStep) * meta.strikeStep;
   for (let s = lower; s <= upper; s += meta.strikeStep) strikes.push(s);
 
   let totalCallOI = 0;
   let totalPutOI = 0;
 
   const chainStrikes: ChainStrike[] = strikes.map((K, idx) => {
-    // Build call leg
-    const callBs = { type: 'call' as const, S: meta.spot, K, T, r, sigma };
-    const putBs  = { type: 'put' as const,  S: meta.spot, K, T, r, sigma };
+    const callBs = { type: 'call' as const, S: spot, K, T, r, sigma };
+    const putBs  = { type: 'put' as const,  S: spot, K, T, r, sigma };
     const callPrice = bsPrice(callBs);
     const putPrice = bsPrice(putBs);
     const callGreeks = greeks(callBs);
     const putGreeks = greeks(putBs);
 
-    // Spread tightens for ATM, widens for far OTM/ITM
-    const moneyness = Math.abs(K - meta.spot) / meta.spot;
-    const spreadPctCall = 0.005 + moneyness * 0.05;
-    const spreadPctPut = 0.005 + moneyness * 0.05;
-    const callSpread = Math.max(0.05, callPrice * spreadPctCall);
-    const putSpread = Math.max(0.05, putPrice * spreadPctPut);
+    const moneyness = Math.abs(K - spot) / spot;
+    const callSpread = Math.max(0.05, callPrice * (0.005 + moneyness * 0.05));
+    const putSpread  = Math.max(0.05, putPrice  * (0.005 + moneyness * 0.05));
 
-    // Synthetic volume / OI — peaks near ATM
     const distFromAtm = Math.abs(idx - strikes.length / 2);
     const volBase = Math.exp(-distFromAtm * 0.25);
-    const callVol = Math.round(volBase * 80000 * (0.5 + pseudoRand(idx + 17)));
-    const putVol = Math.round(volBase * 70000 * (0.5 + pseudoRand(idx + 31)));
-    const callOI = Math.round(volBase * 350000 * (0.7 + pseudoRand(idx + 53)));
-    const putOI = Math.round(volBase * 320000 * (0.7 + pseudoRand(idx + 71)));
+    const callVol = Math.round(volBase * 80000  * (0.5 + pseudoRand(idx + 17)));
+    const putVol  = Math.round(volBase * 70000  * (0.5 + pseudoRand(idx + 31)));
+    const callOI  = Math.round(volBase * 350000 * (0.7 + pseudoRand(idx + 53)));
+    const putOI   = Math.round(volBase * 320000 * (0.7 + pseudoRand(idx + 71)));
 
     totalCallOI += callOI;
     totalPutOI += putOI;
@@ -152,7 +128,6 @@ export function buildOptionChain(symbolKey: string, daysToExpiry: number = 14): 
     };
   });
 
-  // Build expiry date (next Thursday + offset days)
   const today = new Date();
   const expiry = new Date(today.getTime() + daysToExpiry * 86400000);
   const expiryStr = expiry.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -160,11 +135,12 @@ export function buildOptionChain(symbolKey: string, daysToExpiry: number = 14): 
   return {
     symbol: meta.symbol,
     name: meta.name,
-    spot: meta.spot,
+    spot,
     expiry: expiryStr,
     daysToExpiry,
     timestamp: new Date().toISOString(),
     delayedMinutes: 15,
+    source,
     strikes: chainStrikes,
     totals: {
       callOI: totalCallOI,
