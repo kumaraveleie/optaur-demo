@@ -1,18 +1,21 @@
+import type { Metadata } from 'next';
 import { Nav } from '../components/nav';
 import { Footer } from '../components/footer';
-import { ComingSoon } from '../components/coming-soon';
+import { StrategyBuilder } from '../components/strategy-builder';
 
-export const metadata = { title: 'Strategy Builder · Optaur' };
+export const metadata: Metadata = {
+  title: 'Strategy Builder · Optaur',
+  description: 'Build options strategies leg by leg. Live payoff diagrams, max profit/loss, breakevens, net Greeks — all updated in real time.',
+};
 
-export default function Page() {
+type Props = { searchParams?: { strategy?: string } };
+
+export default function Page({ searchParams }: Props) {
+  const initial = searchParams?.strategy || 'bull-call-spread';
   return (
     <>
       <Nav />
-      <ComingSoon
-        eyebrow="STRATEGY BUILDER"
-        title="Drag a strike. Watch the payoff redraw."
-        description="Pick a strategy template or build legs from scratch. Live payoff diagrams, max profit, max loss, breakevens, probability of profit. Net Greeks update in real time."
-      />
+      <StrategyBuilder initialStrategy={initial} />
       <Footer />
     </>
   );

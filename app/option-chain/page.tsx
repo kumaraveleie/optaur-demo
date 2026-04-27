@@ -1,18 +1,18 @@
+import type { Metadata } from 'next';
 import { Nav } from '../components/nav';
 import { Footer } from '../components/footer';
-import { ComingSoon } from '../components/coming-soon';
+import { OptionChainTable } from '../components/option-chain-table';
 
-export const metadata = { title: 'Option Chain · Optaur' };
+export const metadata: Metadata = {
+  title: 'Option Chain · Optaur',
+  description: 'Live NIFTY, BANKNIFTY, FINNIFTY, and stock option chains with Black-Scholes Greeks recomputed live.',
+};
 
 export default function Page() {
   return (
     <>
       <Nav />
-      <ComingSoon
-        eyebrow="LIVE OPTION CHAIN"
-        title="NIFTY · BANKNIFTY · stocks. Live."
-        description="Strike-by-strike calls and puts with IV, OI, volume, and recomputed Greeks via Black-Scholes. NSE chain with 15-minute delay."
-      />
+      <OptionChainTable />
       <Footer />
     </>
   );
